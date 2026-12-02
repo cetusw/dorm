@@ -1,8 +1,10 @@
 package http
 
 import (
+	"dorm/pkg/core/domain/catalog"
 	"dorm/pkg/core/ports"
 	"dorm/pkg/core/ports/dto"
+	"errors"
 	"strconv"
 
 	"github.com/gofiber/fiber/v2"
@@ -122,6 +124,9 @@ func (h *AreaAPIHandler) HandleUpdateArea(c *fiber.Ctx) error {
 
 	area, err := h.taskUC.UpdateArea(c.UserContext(), dormitoryID, areaID, req)
 	if err != nil {
+		if errors.Is(err, catalog.ErrAreaNotFound) {
+			return c.Status(fiber.StatusNotFound).JSON(errorResponse(catalog.ErrAreaNotFound.Error()))
+		}
 		if isInfrastructureError(err) {
 			return err
 		}
@@ -150,6 +155,9 @@ func (h *AreaAPIHandler) HandleDeleteArea(c *fiber.Ctx) error {
 	}
 
 	if err := h.taskUC.DeleteArea(c.UserContext(), dormitoryID, areaID); err != nil {
+		if errors.Is(err, catalog.ErrAreaHasActiveTasks) {
+			return c.Status(fiber.StatusConflict).JSON(errorResponse(catalog.ErrAreaHasActiveTasks.Error()))
+		}
 		if isInfrastructureError(err) {
 			return err
 		}

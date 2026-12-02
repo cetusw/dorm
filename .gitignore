@@ -33,3 +33,4 @@ migrate
 backups/
 *.sql.gz
 *.sql
+!data/mysql/migrations/*.sql

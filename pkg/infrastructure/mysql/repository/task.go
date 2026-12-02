@@ -60,7 +60,7 @@ func (r *TaskRepository) FindByGroupID(ctx context.Context, groupID uuid.UUID) (
 		SELECT t.id, t.area_id, t.title, t.cost, t.recurrence_interval, t.start_sequence
 		FROM task t
 		JOIN area a ON a.id = t.area_id
-		WHERE a.group_id = ? AND t.deleted_at IS NULL
+		WHERE a.group_id = ? AND a.deleted_at IS NULL AND t.deleted_at IS NULL
 		ORDER BY a.floor DESC, a.name, t.title
 	`
 	groupIDBytes, err := groupID.MarshalBinary()
@@ -75,7 +75,7 @@ func (r *TaskRepository) FindCommon(ctx context.Context) ([]*catalog.TaskDefinit
 		SELECT t.id, t.area_id, t.title, t.cost, t.recurrence_interval, t.start_sequence
 		FROM task t
 		JOIN area a ON a.id = t.area_id
-		WHERE a.group_id IS NULL AND t.deleted_at IS NULL
+		WHERE a.group_id IS NULL AND a.deleted_at IS NULL AND t.deleted_at IS NULL
 		ORDER BY a.floor DESC, a.name, t.title
 	`
 	return r.fetchTaskDefinitions(ctx, query)
@@ -200,7 +200,16 @@ func (r *TaskRepository) Save(ctx context.Context, task *catalog.TaskDefinition)
 	if err != nil {
 		return fmt.Errorf("TaskRepository.Save: marshal task id: %w", err)
 	}
-	_, err = r.db.ExecContext(
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("TaskRepository.Save: begin tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	if err := lockActiveArea(ctx, tx, task.AreaID()); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(
 		ctx,
 		query,
 		idBytes,
@@ -212,6 +221,9 @@ func (r *TaskRepository) Save(ctx context.Context, task *catalog.TaskDefinition)
 	)
 	if err != nil {
 		return fmt.Errorf("TaskRepository.Save: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("TaskRepository.Save: commit: %w", err)
 	}
 	return nil
 }

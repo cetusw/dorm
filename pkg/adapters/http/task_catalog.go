@@ -1,8 +1,10 @@
 package http
 
 import (
+	"dorm/pkg/core/domain/catalog"
 	"dorm/pkg/core/ports"
 	"dorm/pkg/core/ports/dto"
+	"errors"
 	"strconv"
 
 	"github.com/gofiber/fiber/v2"
@@ -97,6 +99,9 @@ func (h *TaskCatalogAPIHandler) HandleCreateTask(c *fiber.Ctx) error {
 
 	task, err := h.taskUC.CreateTaskDetails(c.UserContext(), dormitoryID, req)
 	if err != nil {
+		if errors.Is(err, catalog.ErrAreaNotFound) {
+			return c.Status(fiber.StatusNotFound).JSON(errorResponse(catalog.ErrAreaNotFound.Error()))
+		}
 		if isInfrastructureError(err) {
 			return err
 		}
@@ -128,6 +133,9 @@ func (h *TaskCatalogAPIHandler) HandleUpdateTask(c *fiber.Ctx) error {
 
 	task, err := h.taskUC.UpdateTaskDetails(c.UserContext(), dormitoryID, taskID, req)
 	if err != nil {
+		if errors.Is(err, catalog.ErrAreaNotFound) {
+			return c.Status(fiber.StatusNotFound).JSON(errorResponse(catalog.ErrAreaNotFound.Error()))
+		}
 		if isInfrastructureError(err) {
 			return err
 		}

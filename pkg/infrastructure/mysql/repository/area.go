@@ -21,7 +21,7 @@ func NewAreaRepository(db *sql.DB) *AreaRepository {
 }
 
 func (r *AreaRepository) GetAllAreas(ctx context.Context) ([]*catalog.Area, error) {
-	const query = `SELECT id, name, floor, group_id FROM area ORDER BY floor DESC, name`
+	const query = `SELECT id, name, floor, group_id FROM area WHERE deleted_at IS NULL ORDER BY floor DESC, name`
 
 	return r.fetchAreas(ctx, query)
 }
@@ -82,7 +82,7 @@ func (r *AreaRepository) fetchAreas(ctx context.Context, query string, args ...a
 }
 
 func (r *AreaRepository) FindByID(ctx context.Context, id int) (*catalog.Area, error) {
-	const query = `SELECT id, name, floor, group_id FROM area WHERE id = ?`
+	const query = `SELECT id, name, floor, group_id FROM area WHERE id = ? AND deleted_at IS NULL`
 
 	row := r.db.QueryRowContext(ctx, query, id)
 
@@ -104,18 +104,9 @@ func (r *AreaRepository) FindByID(ctx context.Context, id int) (*catalog.Area, e
 
 func (r *AreaRepository) Save(ctx context.Context, area *catalog.Area) error {
 	const query = `
-		INSERT INTO area (id, name, floor, group_id)
-		VALUES (?, ?, ?, ?)
-		ON DUPLICATE KEY UPDATE
-			name = VALUES(name),
-			floor = VALUES(floor),
-			group_id = VALUES(group_id)
+		INSERT INTO area (name, floor, group_id)
+		VALUES (?, ?, ?)
 	`
-
-	var areaID interface{} = nil
-	if area.ID() > 0 {
-		areaID = area.ID()
-	}
 
 	var groupID interface{} = nil
 	if area.GroupID() != nil {
@@ -128,7 +119,26 @@ func (r *AreaRepository) Save(ctx context.Context, area *catalog.Area) error {
 		floor = area.Floor()
 	}
 
-	result, err := r.db.ExecContext(ctx, query, areaID, area.Name(), floor, groupID)
+	if area.ID() > 0 {
+		tx, err := r.db.BeginTx(ctx, nil)
+		if err != nil {
+			return fmt.Errorf("begin area update: %w", err)
+		}
+		defer tx.Rollback()
+
+		if err := lockActiveArea(ctx, tx, area.ID()); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE area SET name = ?, floor = ?, group_id = ? WHERE id = ? AND deleted_at IS NULL`, area.Name(), floor, groupID, area.ID()); err != nil {
+			return fmt.Errorf("update area: %w", err)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("commit area update: %w", err)
+		}
+		return nil
+	}
+
+	result, err := r.db.ExecContext(ctx, query, area.Name(), floor, groupID)
 	if err != nil {
 		return fmt.Errorf("save area: %w", err)
 	}
@@ -145,12 +155,47 @@ func (r *AreaRepository) Save(ctx context.Context, area *catalog.Area) error {
 }
 
 func (r *AreaRepository) Delete(ctx context.Context, id int) error {
-	const query = `DELETE FROM area WHERE id = ?`
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin area deletion: %w", err)
+	}
+	defer tx.Rollback()
 
-	if _, err := r.db.ExecContext(ctx, query, id); err != nil {
-		return fmt.Errorf("delete area: %w", err)
+	if err := lockActiveArea(ctx, tx, id); err != nil {
+		if errors.Is(err, catalog.ErrAreaNotFound) {
+			return nil
+		}
+		return err
 	}
 
+	var taskID []byte
+	err = tx.QueryRowContext(ctx, `SELECT id FROM task WHERE area_id = ? AND deleted_at IS NULL LIMIT 1 FOR UPDATE`, id).Scan(&taskID)
+	if err == nil {
+		return catalog.ErrAreaHasActiveTasks
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("check area tasks: %w", err)
+	}
+
+	if _, err := tx.ExecContext(ctx, `UPDATE area SET deleted_at = NOW() WHERE id = ? AND deleted_at IS NULL`, id); err != nil {
+		return fmt.Errorf("delete area: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit area deletion: %w", err)
+	}
+
+	return nil
+}
+
+func lockActiveArea(ctx context.Context, tx *sql.Tx, id int) error {
+	var areaID int
+	err := tx.QueryRowContext(ctx, `SELECT id FROM area WHERE id = ? AND deleted_at IS NULL FOR UPDATE`, id).Scan(&areaID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return catalog.ErrAreaNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("lock area: %w", err)
+	}
 	return nil
 }
 

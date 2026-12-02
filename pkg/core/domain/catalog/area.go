@@ -2,8 +2,14 @@ package catalog
 
 import (
 	"context"
+	"errors"
 
 	"github.com/google/uuid"
+)
+
+var (
+	ErrAreaHasActiveTasks = errors.New("Нельзя удалить территорию, пока в ней есть задачи. Сначала удалите все задачи этой территории.")
+	ErrAreaNotFound       = errors.New("территория не найдена")
 )
 
 type Area struct {

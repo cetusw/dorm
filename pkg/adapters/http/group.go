@@ -1,6 +1,7 @@
 package http
 
 import (
+	"dorm/pkg/core/domain/catalog"
 	"dorm/pkg/core/domain/duty"
 	"dorm/pkg/core/ports"
 	"dorm/pkg/core/ports/dto"
@@ -772,6 +773,10 @@ func (h *GroupAPIHandler) parseDutySettingsAccess(c *fiber.Ctx) (uuid.UUID, uuid
 
 func (h *GroupAPIHandler) respondDutySettingsError(c *fiber.Ctx, err error) error {
 	switch {
+	case errors.Is(err, catalog.ErrAreaHasActiveTasks):
+		return c.Status(fiber.StatusConflict).JSON(errorResponse(catalog.ErrAreaHasActiveTasks.Error()))
+	case errors.Is(err, catalog.ErrAreaNotFound):
+		return c.Status(fiber.StatusNotFound).JSON(errorResponse(catalog.ErrAreaNotFound.Error()))
 	case errors.Is(err, dutysettingsuc.ErrAccessDenied):
 		return c.Status(fiber.StatusForbidden).JSON(errorResponse("доступ запрещен"))
 	case err.Error() == "группа не найдена":
